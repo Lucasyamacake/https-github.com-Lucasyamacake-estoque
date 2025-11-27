@@ -1,11 +1,37 @@
-<div align="center">
+# Controle de Estoque Inteligente
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Aplicação web moderna para gerenciamento de estoque de restaurante, desenvolvida com React, TypeScript e Firebase.
 
-  <h1>Built with AI Studio</h2>
+## Funcionalidades
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- **Login Seguro**: Sistema de autenticação simples.
+- **Gerenciamento de Estoque**: Adicionar, editar e remover itens.
+- **Filtros Inteligentes**: Visualização de itens por dia da semana e categorias.
+- **Carrinho de Alterações**: Sistema de confirmação em lote para ajustes de estoque.
+- **Histórico Completo**: Registro detalhado de todas as movimentações.
+- **Design Responsivo**: Funciona em desktop e mobile.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Tecnologias
 
-</div>
+- [React](https://react.dev/)
+- [TypeScript](https://www.typescriptlang.org/)
+- [Vite](https://vitejs.dev/)
+- [Tailwind CSS](https://tailwindcss.com/)
+- [Firebase](https://firebase.google.com/)
+
+## Como rodar o projeto
+
+1. **Instalar dependências**:
+   ```bash
+   npm install
+   ```
+
+2. **Rodar localmente**:
+   ```bash
+   npm run dev
+   ```
+
+3. **Build para produção**:
+   ```bash
+   npm run build
+   ```

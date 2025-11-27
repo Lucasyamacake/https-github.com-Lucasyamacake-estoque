@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Controle de Estoque Inteligente</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Ionicons -->
+    <script type="module" src="https://unpkg.com/ionicons@5.5.2/dist/ionicons/ionicons.esm.js"></script>
+    <script nomodule src="https://unpkg.com/ionicons@5.5.2/dist/ionicons/ionicons.js"></script>
+
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- Babel (para JSX) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+
+        /* Cores das Categorias */
+        .categoria-label {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 9999px;
+            font-size: 0.75rem;
+            font-weight: 500;
+            white-space: nowrap;
+        }
+        .categoria-secos { background-color: #fef08a; color: #854d0e; }
+        .categoria-congelados { background-color: #bfdbfe; color: #1e40af; }
+        .categoria-bebidas { background-color: #bbf7d0; color: #166534; }
+        .categoria-outros { background-color: #e9d5ff; color: #6b21a8; }
+        .categoria-material-de-limpeza { background-color: #c7d2fe; color: #3730a3; }
+        .categoria-todos { background-color: #e5e7eb; color: #374151; }
+    </style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://aistudiocdn.com/react@^19.2.0",
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+    "react/": "https://aistudiocdn.com/react@^19.2.0/",
+    "firebase/": "https://aistudiocdn.com/firebase@^12.6.0/",
+    "vite": "https://aistudiocdn.com/vite@^7.2.4",
+    "@vitejs/plugin-react": "https://aistudiocdn.com/@vitejs/plugin-react@^5.1.1"
+  }
+}
+</script>
+</head>
+<body>
+    <div id="root"></div>
+
+    <!-- Firebase Setup -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+        import { 
+            getFirestore, collection, onSnapshot, query, orderBy, 
+            writeBatch, doc, addDoc, serverTimestamp, deleteDoc, updateDoc 
+        } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyCcUpoIa7tidCa8n51Kh-iCBiLkAFrHVlA",
+            authDomain: "estoque-violeta.firebaseapp.com",
+            projectId: "estoque-violeta",
+            storageBucket: "estoque-violeta.firebasestorage.app",
+            messagingSenderId: "918554715735",
+            appId: "1:918554715735:web:d9d70fcdbaab6e89dba512",
+            measurementId: "G-80ZJMRJ13C"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+
+        // Autenticação Anônima para resolver o erro "permission-denied"
+        signInAnonymously(auth).then(() => {
+            console.log("Conectado ao Firebase anonimamente.");
+        }).catch((error) => {
+            console.error("Erro na autenticação Firebase:", error);
+        });
+
+        // Expor funções do Firebase globalmente para o script Babel usar
+        window.firebaseServices = {
+            db,
+            collection,
+            onSnapshot,
+            query,
+            orderBy,
+            writeBatch,
+            doc,
+            addDoc,
+            serverTimestamp,
+            deleteDoc,
+            updateDoc
+        };
+    </script>
+
+    <!-- Application Logic -->
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useCallback } = React;
+        const { 
+            db, collection, onSnapshot, query, orderBy, 
+            writeBatch, doc, addDoc, serverTimestamp, deleteDoc, updateDoc 
+        } = window.firebaseServices;
+
+        // --- Constants ---
+        const USERS = [
+            { username: 'Lucas', password: '2473' },
+            { username: 'Fran', password: '2309' },
+            { username: 'Clau', password: '1173' },
+            { username: 'Nilton', password: '4142' },
+        ];
+
+        const CATEGORIES = [
+            { value: 'secos', label: 'Secos' },
+            { value: 'congelados', label: 'Congelados' },
+            { value: 'bebidas', label: 'Bebidas' },
+            { value: 'material-de-limpeza', label: 'Material de Limpeza' },
+            { value: 'outros', label: 'Outros' },
+        ];
+
+        const DAYS_OPTIONS = [
+            { value: 1, label: 'Seg' },
+            { value: 2, label: 'Ter' },
+            { value: 3, label: 'Qua' },
+            { value: 4, label: 'Qui' },
+            { value: 5, label: 'Sex' },
+            { value: 6, label: 'Sáb' },
+        ];
+
+        const STORAGE_KEY = 'estoque_user_session';
+
+        // --- Components ---
+
+        const Login = ({ onLogin }) => {
+            const [username, setUsername] = useState('');
+            const [password, setPassword] = useState('');
+            const [keepConnected, setKeepConnected] = useState(false);
+            const [error, setError] = useState('');
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                setError('');
+                if (!onLogin(username, password, keepConnected)) {
+                    setError('Usuário ou senha inválidos.');
+                }
+            };
+
+            return (
+                <div className="min-h-screen bg-gray-100 flex flex-col justify-center items-center px-4">
+                    <div className="w-full max-w-md bg-white rounded-xl shadow-2xl p-8 space-y-6">
+                        <div className="text-center">
+                            <h1 className="text-3xl font-bold text-gray-800">Controle de Estoque</h1>
+                            <p className="text-gray-500 mt-2">Faça login para continuar</p>
+                        </div>
+                        <form onSubmit={handleSubmit} className="space-y-6">
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Usuário</label>
+                                <input
+                                    type="text"
+                                    value={username}
+                                    onChange={(e) => setUsername(e.target.value)}
+                                    className="mt-1 block w-full px-4 py-3 border border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500"
+                                    placeholder="Ex: Lucas"
+                                    required
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Senha</label>
+                                <input
+                                    type="password"
+                                    value={password}
+                                    onChange={(e) => setPassword(e.target.value)}
+                                    className="mt-1 block w-full px-4 py-3 border border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500"
+                                    required
+                                />
+                            </div>
+                            <div className="flex items-center">
+                                <input
+                                    id="remember-me"
+                                    type="checkbox"
+                                    checked={keepConnected}
+                                    onChange={(e) => setKeepConnected(e.target.checked)}
+                                    className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                                />
+                                <label htmlFor="remember-me" className="ml-2 block text-sm text-gray-900">
+                                    Manter-se conectado
+                                </label>
+                            </div>
+                            {error && <p className="text-red-500 text-sm text-center bg-red-50 p-2 rounded">{error}</p>}
+                            <button
+                                type="submit"
+                                className="w-full flex justify-center py-3 px-4 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 transition-transform transform hover:scale-105"
+                            >
+                                Entrar
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            );
+        };
+
+        const ItemCard = ({ item, onUpdateCart, onEdit, onDelete, mode }) => {
+            const getEstoqueStatus = (qtd, min) => {
+                const limiteAmarelo = min * 1.5;
+                if (qtd <= min) return 'text-red-600 font-bold';
+                if (qtd > min && qtd <= limiteAmarelo) return 'text-amber-600 font-bold';
+                return 'text-green-600 font-bold';
+            };
+
+            return (
+                <div className="bg-white rounded-lg shadow border border-gray-200 p-4 flex flex-col justify-between space-y-4">
+                    <div>
+                        <div className="flex justify-between items-start">
+                            <div>
+                                <p className="font-bold text-gray-800 text-lg">{item.nome}</p>
+                                <span className={`categoria-label categoria-${item.categoria}`}>{item.categoria}</span>
+                            </div>
+                            <div className="text-right">
+                                <p className={`text-2xl ${getEstoqueStatus(item.quantidade, item.min)}`}>{item.quantidade}</p>
+                                <p className="text-xs text-gray-500">min: {item.min}</p>
+                            </div>
+                        </div>
+                        {item.daysOfWeek && item.daysOfWeek.length > 0 && item.daysOfWeek.length < 6 && (
+                           <div className="mt-2 text-xs text-gray-400 flex flex-wrap gap-1">
+                                {item.daysOfWeek.sort().map(d => DAYS_OPTIONS.find(opt => opt.value === d)?.label).join(', ')}
+                           </div>
+                        )}
+                    </div>
+                    <div className="space-y-3 pt-3 border-t">
+                        <p className="text-sm font-medium text-gray-600 text-center">Ajustar Quantidade</p>
+                        <div className="grid grid-cols-3 gap-2">
+                             <button onClick={() => onUpdateCart(item, -1)} className="py-2 px-2 text-lg font-bold bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition-transform transform hover:scale-105">-1</button>
+                            <button onClick={() => onUpdateCart(item, 1)} className="py-2 px-2 text-lg font-bold bg-green-100 text-green-700 rounded-lg hover:bg-green-200 transition-transform transform hover:scale-105">+1</button>
+                            <button onClick={() => onUpdateCart(item, 10)} className="py-2 px-2 text-lg font-bold bg-green-100 text-green-700 rounded-lg hover:bg-green-200 transition-transform transform hover:scale-105">+10</button>
+                        </div>
+                    </div>
+                    {mode === 'all' && (
+                        <div className="flex justify-end space-x-2 pt-3 border-t">
+                            <button onClick={() => onEdit(item)} className="p-2 text-gray-500 hover:text-indigo-600 rounded-md transition-colors flex items-center gap-1">
+                                <ion-icon name="create-outline" style={{fontSize: '20px'}}></ion-icon>
+                            </button>
+                            <button onClick={() => onDelete(item)} className="p-2 text-gray-500 hover:text-red-600 rounded-md transition-colors flex items-center gap-1">
+                                <ion-icon name="trash-outline" style={{fontSize: '20px'}}></ion-icon>
+                            </button>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const StockView = ({ user, cart, onUpdateCart, onClearCart, mode }) => {
+            const [estoque, setEstoque] = useState([]);
+            const [filtroCategoria, setFiltroCategoria] = useState('todos');
+            const [loading, setLoading] = useState(true);
+            const [isSubmitting, setIsSubmitting] = useState(false);
+
+            // Modal State
+            const [isModalOpen, setIsModalOpen] = useState(false);
+            const [editingItem, setEditingItem] = useState(null);
+            const [formData, setFormData] = useState({
+                nome: '',
+                quantidade: 0,
+                min: 0,
+                categoria: 'outros',
+                daysOfWeek: [1, 2, 3, 4, 5, 6]
+            });
+
+            useEffect(() => {
+                setLoading(true);
+                const q = query(collection(db, 'estoque'), orderBy('nome'));
+                const unsubscribe = onSnapshot(q, (snapshot) => {
+                    const items = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    setEstoque(items);
+                    setLoading(false);
+                });
+                return () => unsubscribe();
+            }, []);
+
+            const handleConfirmCart = async () => {
+                if (cart.length === 0) return;
+                setIsSubmitting(true);
+                const batch = writeBatch(db);
+                const historicoPromises = [];
+
+                cart.forEach(cartItem => {
+                    const itemRef = doc(db, 'estoque', cartItem.id);
+                    const newQty = cartItem.originalQty + cartItem.change;
+                    batch.update(itemRef, { quantidade: newQty });
+                    
+                    const acao = cartItem.change > 0 ? `+${cartItem.change}` : `${cartItem.change}`;
+                    historicoPromises.push(addDoc(collection(db, 'historico'), {
+                        acao,
+                        itemId: cartItem.id,
+                        itemNome: cartItem.nome,
+                        categoria: estoque.find(i => i.id === cartItem.id)?.categoria || 'outros',
+                        detalhes: `Ajuste de ${acao}. Estoque foi de ${cartItem.originalQty} para ${newQty}.`,
+                        timestamp: serverTimestamp(),
+                        usuario: user.username,
+                    }));
+                });
+
+                try {
+                    await batch.commit();
+                    await Promise.all(historicoPromises);
+                    onClearCart();
+                } catch (error) {
+                    console.error("Erro ao confirmar mudanças: ", error);
+                } finally {
+                    setIsSubmitting(false);
+                }
+            };
+
+            const openAddModal = () => {
+                setEditingItem(null);
+                setFormData({ nome: '', quantidade: 0, min: 0, categoria: 'outros', daysOfWeek: [1, 2, 3, 4, 5, 6] });
+                setIsModalOpen(true);
+            };
+
+            const openEditModal = (item) => {
+                setEditingItem(item);
+                setFormData({
+                    nome: item.nome,
+                    quantidade: item.quantidade,
+                    min: item.min,
+                    categoria: item.categoria,
+                    daysOfWeek: item.daysOfWeek || [1, 2, 3, 4, 5, 6]
+                });
+                setIsModalOpen(true);
+            };
+
+            const closeModal = () => setIsModalOpen(false);
+
+            const handleFormSubmit = async (e) => {
+                e.preventDefault();
+                setIsSubmitting(true);
+                try {
+                    if (editingItem) {
+                        const itemRef = doc(db, 'estoque', editingItem.id);
+                        await updateDoc(itemRef, {
+                            nome: formData.nome,
+                            quantidade: Number(formData.quantidade),
+                            min: Number(formData.min),
+                            categoria: formData.categoria,
+                            daysOfWeek: formData.daysOfWeek
+                        });
+                        
+                        if (Number(formData.quantidade) !== editingItem.quantidade) {
+                             const diff = Number(formData.quantidade) - editingItem.quantidade;
+                             const acao = diff > 0 ? `+${diff}` : `${diff}`;
+                             await addDoc(collection(db, 'historico'), {
+                                acao, itemId: editingItem.id, itemNome: formData.nome, categoria: formData.categoria,
+                                detalhes: `Edição manual. De ${editingItem.quantidade} para ${formData.quantidade}.`,
+                                timestamp: serverTimestamp(), usuario: user.username
+                             });
+                        }
+                    } else {
+                        const docRef = await addDoc(collection(db, 'estoque'), {
+                            nome: formData.nome,
+                            quantidade: Number(formData.quantidade),
+                            min: Number(formData.min),
+                            categoria: formData.categoria,
+                            daysOfWeek: formData.daysOfWeek,
+                            criadoEm: serverTimestamp()
+                        });
+                        await addDoc(collection(db, 'historico'), {
+                            acao: 'Criação', itemId: docRef.id, itemNome: formData.nome, categoria: formData.categoria,
+                            detalhes: `Item criado com ${formData.quantidade} un.`, timestamp: serverTimestamp(), usuario: user.username
+                        });
+                    }
+                    closeModal();
+                } catch (error) {
+                    console.error("Erro ao salvar item:", error);
+                    alert("Erro ao salvar item.");
+                } finally {
+                    setIsSubmitting(false);
+                }
+            };
+
+            const handleDelete = async (item) => {
+                if (!window.confirm(`Tem certeza que deseja excluir "${item.nome}"?`)) return;
+                try {
+                    await deleteDoc(doc(db, 'estoque', item.id));
+                    await addDoc(collection(db, 'historico'), {
+                        acao: 'Exclusão', itemId: item.id, itemNome: item.nome, categoria: item.categoria,
+                        detalhes: `Item excluído.`, timestamp: serverTimestamp(), usuario: user.username
+                    });
+                } catch (error) {
+                    console.error("Erro ao excluir:", error);
+                }
+            };
+
+            const toggleDay = (dayValue) => {
+                setFormData(prev => {
+                    if (prev.daysOfWeek.includes(dayValue)) {
+                        return { ...prev, daysOfWeek: prev.daysOfWeek.filter(d => d !== dayValue) };
+                    } else {
+                        return { ...prev, daysOfWeek: [...prev.daysOfWeek, dayValue] };
+                    }
+                });
+            };
+
+            const currentDay = new Date().getDay(); // 0-6
+            const itensFiltrados = estoque.filter(item => {
+                const categoryMatch = filtroCategoria === 'todos' || item.categoria === filtroCategoria;
+                let dayMatch = true;
+                if (mode === 'daily') {
+                    // Se daysOfWeek não existe, assume que aparece (legado), senão checa se inclui hoje
+                    dayMatch = !item.daysOfWeek || item.daysOfWeek.includes(currentDay);
+                }
+                return categoryMatch && dayMatch;
+            });
+
+            return (
+                <div>
+                    <div className="mb-6 flex flex-col sm:flex-row gap-4 items-center justify-between">
+                        <div className="p-4 bg-white rounded-lg shadow-sm border border-gray-200 w-full sm:w-auto flex-1">
+                            <label htmlFor="filtro-categoria" className="block text-sm font-medium text-gray-700 mb-1">Filtrar por Categoria:</label>
+                            <select 
+                                id="filtro-categoria" 
+                                value={filtroCategoria}
+                                onChange={(e) => setFiltroCategoria(e.target.value)}
+                                className="w-full p-2 border border-gray-300 rounded-md shadow-sm"
+                            >
+                                <option value="todos">Todas as Categorias</option>
+                                {CATEGORIES.map(cat => <option key={cat.value} value={cat.value}>{cat.label}</option>)}
+                            </select>
+                        </div>
+                        
+                        {mode === 'all' && (
+                            <button 
+                                onClick={openAddModal}
+                                className="w-full sm:w-auto bg-indigo-600 text-white px-6 py-4 rounded-lg shadow-md hover:bg-indigo-700 transition-colors flex items-center justify-center space-x-2 font-medium"
+                            >
+                                <ion-icon name="add-circle-outline" style={{fontSize: '24px'}}></ion-icon>
+                                <span>Adicionar Novo Item</span>
+                            </button>
+                        )}
+                    </div>
+
+                    {mode === 'daily' && (
+                         <div className="mb-4 text-sm text-gray-500 italic">
+                            Exibindo itens programados para hoje ({DAYS_OPTIONS.find(d => d.value === currentDay)?.label || 'Hoje'}).
+                         </div>
+                    )}
+
+                    {loading ? (
+                        <div className="text-center py-10">Carregando estoque...</div>
+                    ) : itensFiltrados.length === 0 ? (
+                        <div className="text-center py-10 text-gray-500 bg-white rounded-lg border border-dashed border-gray-300">
+                            Nenhum item encontrado para esta visualização.
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                            {itensFiltrados.map(item => (
+                                <ItemCard 
+                                    key={item.id} 
+                                    item={item} 
+                                    onUpdateCart={onUpdateCart} 
+                                    onEdit={openEditModal} 
+                                    onDelete={handleDelete}
+                                    mode={mode}
+                                />
+                            ))}
+                        </div>
+                    )}
+                    
+                    {cart.length > 0 && (
+                        <div className="fixed bottom-0 left-0 right-0 bg-white shadow-2xl p-4 border-t-4 border-indigo-500 z-50">
+                            <div className="container mx-auto max-w-7xl flex flex-col md:flex-row justify-between items-center">
+                                <div className="mb-4 md:mb-0">
+                                    <h3 className="font-bold text-lg">Revisar Alterações ({cart.length} itens)</h3>
+                                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-600 max-h-20 overflow-y-auto">
+                                        {cart.map(item => (
+                                            <span key={item.id}>
+                                                {item.nome}: <span className={item.change > 0 ? 'text-green-600' : 'text-red-600'}>{item.change > 0 ? `+${item.change}` : item.change}</span>
+                                            </span>
+                                        ))}
+                                    </div>
+                                </div>
+                                <div className="flex space-x-3">
+                                    <button onClick={onClearCart} disabled={isSubmitting} className="px-6 py-2 rounded-lg bg-gray-200 text-gray-800 hover:bg-gray-300 disabled:opacity-50">Cancelar</button>
+                                    <button onClick={handleConfirmCart} disabled={isSubmitting} className="px-6 py-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
+                                        {isSubmitting ? 'Salvando...' : 'Salvar Alterações'}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {isModalOpen && (
+                        <div className="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
+                            <div className="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:block sm:p-0">
+                                <div className="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity" onClick={closeModal}></div>
+                                <div className="inline-block align-bottom bg-white rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
+                                    <form onSubmit={handleFormSubmit}>
+                                        <div className="bg-white px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+                                            <h3 className="text-lg leading-6 font-medium text-gray-900">
+                                                {editingItem ? 'Editar Item' : 'Adicionar Novo Item'}
+                                            </h3>
+                                            <div className="mt-4 space-y-4">
+                                                <div>
+                                                    <label className="block text-sm font-medium text-gray-700">Nome do Item</label>
+                                                    <input type="text" value={formData.nome} onChange={e => setFormData({...formData, nome: e.target.value})} required className="mt-1 w-full p-2 border border-gray-300 rounded-md shadow-sm" />
+                                                </div>
+                                                <div className="grid grid-cols-2 gap-4">
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-gray-700">Qtd. Atual</label>
+                                                        <input type="number" value={formData.quantidade} onChange={e => setFormData({...formData, quantidade: Number(e.target.value)})} min="0" required className="mt-1 w-full p-2 border border-gray-300 rounded-md shadow-sm" />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-sm font-medium text-gray-700">Qtd. Mínima</label>
+                                                        <input type="number" value={formData.min} onChange={e => setFormData({...formData, min: Number(e.target.value)})} min="0" required className="mt-1 w-full p-2 border border-gray-300 rounded-md shadow-sm" />
+                                                    </div>
+                                                </div>
+                                                <div>
+                                                    <label className="block text-sm font-medium text-gray-700">Categoria</label>
+                                                    <select value={formData.categoria} onChange={e => setFormData({...formData, categoria: e.target.value})} required className="mt-1 w-full p-2 border border-gray-300 rounded-md shadow-sm">
+                                                        {CATEGORIES.map(cat => <option key={cat.value} value={cat.value}>{cat.label}</option>)}
+                                                    </select>
+                                                </div>
+                                                <div>
+                                                    <label className="block text-sm font-medium text-gray-700 mb-2">Dias de Exibição (Itens do Dia)</label>
+                                                    <div className="flex flex-wrap gap-2">
+                                                        {DAYS_OPTIONS.map(day => (
+                                                            <button
+                                                                type="button"
+                                                                key={day.value}
+                                                                onClick={() => toggleDay(day.value)}
+                                                                className={`px-3 py-1 rounded-full text-sm font-medium transition-colors ${
+                                                                    formData.daysOfWeek.includes(day.value)
+                                                                        ? 'bg-indigo-600 text-white'
+                                                                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                                                }`}
+                                                            >
+                                                                {day.label}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div className="bg-gray-50 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
+                                            <button type="submit" disabled={isSubmitting} className="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-indigo-600 text-base font-medium text-white hover:bg-indigo-700 sm:ml-3 sm:w-auto sm:text-sm">
+                                                {isSubmitting ? 'Salvando...' : 'Salvar'}
+                                            </button>
+                                            <button type="button" onClick={closeModal} className="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 sm:mt-0 sm:w-auto sm:text-sm">
+                                                Cancelar
+                                            </button>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const HistoryView = () => {
+            const [logs, setLogs] = useState([]);
+            const [loading, setLoading] = useState(true);
+            const [viewMode, setViewMode] = useState('list');
+            const [filterRange, setFilterRange] = useState('month');
+
+            useEffect(() => {
+                setLoading(true);
+                const q = query(collection(db, 'historico'), orderBy('timestamp', 'desc'));
+                const unsubscribe = onSnapshot(q, (snapshot) => {
+                    const historyLogs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    setLogs(historyLogs);
+                    setLoading(false);
+                });
+                return () => unsubscribe();
+            }, []);
+
+            const filteredLogs = useMemo(() => {
+                const now = new Date();
+                let startDate;
+                let endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
+
+                if (filterRange === 'week') {
+                    const day = now.getDay() || 7;
+                    if (day !== 1) now.setHours(-24 * (day - 1));
+                    startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+                } else {
+                    startDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0);
+                    endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+                }
+
+                return logs.filter(log => {
+                    if (!log.timestamp) return false;
+                    const logDate = log.timestamp.toDate();
+                    return logDate >= startDate && logDate <= endDate;
+                });
+            }, [logs, filterRange]);
+
+            const groupedLogs = useMemo(() => {
+                if (viewMode !== 'grouped') return [];
+                const groupedByItem = filteredLogs.reduce((acc, log) => {
+                    const day = log.timestamp.toDate().getDate();
+                    const dateStr = log.timestamp.toDate().toLocaleDateString('pt-BR');
+                    if (!acc[log.itemNome]) acc[log.itemNome] = {};
+                    if (!acc[log.itemNome][day]) acc[log.itemNome][day] = { date: dateStr, day, changes: [] };
+                    acc[log.itemNome][day].changes.push({ acao: log.acao, usuario: log.usuario });
+                    return acc;
+                }, {});
+                
+                return Object.entries(groupedByItem).map(([itemName, dayLogs]) => ({
+                    itemName,
+                    logs: Object.values(dayLogs).sort((a,b) => a.day - b.day)
+                })).sort((a, b) => a.itemName.localeCompare(b.itemName));
+            }, [filteredLogs, viewMode]);
+
+            return (
+                <div>
+                    <div className="p-4 bg-white rounded-lg shadow-sm border border-gray-200 mb-6 flex flex-col sm:flex-row justify-between items-center space-y-4 sm:space-y-0">
+                        <h2 className="text-xl font-semibold text-gray-800">Histórico de Alterações</h2>
+                        <div className="flex flex-col sm:flex-row gap-4">
+                             <select 
+                                value={filterRange}
+                                onChange={(e) => setFilterRange(e.target.value)}
+                                className="p-2 border border-gray-300 rounded-md shadow-sm"
+                            >
+                                <option value="month">Este Mês</option>
+                                <option value="week">Esta Semana</option>
+                            </select>
+
+                            <div className="flex space-x-1 bg-gray-200 p-1 rounded-lg self-center sm:self-auto">
+                                <button onClick={() => setViewMode('list')} className={`px-3 py-1 text-sm font-medium rounded-md ${viewMode === 'list' ? 'bg-white shadow text-indigo-600' : 'text-gray-600'}`}>Lista</button>
+                                <button onClick={() => setViewMode('grouped')} className={`px-3 py-1 text-sm font-medium rounded-md ${viewMode === 'grouped' ? 'bg-white shadow text-indigo-600' : 'text-gray-600'}`}>Agrupado</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    {loading ? (
+                        <div className="text-center py-10">Carregando histórico...</div>
+                    ) : viewMode === 'list' ? (
+                        <div className="space-y-3">
+                            {filteredLogs.length === 0 ? <div className="text-center text-gray-500">Nenhum registro no período selecionado.</div> : null}
+                            {filteredLogs.map(log => (
+                                <div key={log.id} className="bg-white p-4 rounded-lg shadow-sm border border-gray-200 flex items-center space-x-4">
+                                    <div className="flex-1">
+                                        <div className="flex justify-between items-center">
+                                            <span className="font-semibold text-gray-800">{log.itemNome}</span>
+                                            <span className={`text-sm font-medium ${log.acao.includes('+') ? 'text-green-600' : 'text-red-600'}`}>{log.acao}</span>
+                                        </div>
+                                        <div className="flex justify-between items-center text-sm text-gray-500 mt-1">
+                                            <span>{log.categoria} por {log.usuario}</span>
+                                            <span>{log.timestamp?.toDate().toLocaleString('pt-BR')}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                         <div className="bg-white shadow-lg rounded-lg overflow-hidden border border-gray-200">
+                            <table className="min-w-full divide-y divide-gray-200">
+                                <thead className="bg-gray-50">
+                                    <tr>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Item</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Alterações</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-200">
+                                    {groupedLogs.map((group, index) => (
+                                        <React.Fragment key={index}>
+                                            {group.logs.map((dayLog, dayIndex) => (
+                                                <tr key={`${index}-${dayIndex}`} className="hover:bg-gray-50">
+                                                    {dayIndex === 0 && (
+                                                        <td rowSpan={group.logs.length} className="px-6 py-4 align-top font-semibold text-gray-900 border-r">{group.itemName}</td>
+                                                    )}
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">{dayLog.date}</td>
+                                                    <td className="px-6 py-4 text-sm">
+                                                        {dayLog.changes.map((change, changeIndex) => (
+                                                            <div key={changeIndex} className="flex justify-between items-center">
+                                                                <span className={change.acao.startsWith('+') ? 'text-green-600' : change.acao.startsWith('-') ? 'text-red-600' : 'text-gray-800'}>
+                                                                    {change.acao}
+                                                                </span>
+                                                                <span className="text-gray-500 text-xs">({change.usuario})</span>
+                                                            </div>
+                                                        ))}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </React.Fragment>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const MainApp = ({ user, onLogout }) => {
+            const [activeTab, setActiveTab] = useState('dia');
+            const [cart, setCart] = useState([]);
+
+            const handleUpdateCart = (item, change) => {
+                setCart(prevCart => {
+                    const existingItemIndex = prevCart.findIndex(cartItem => cartItem.id === item.id);
+                    const newCart = [...prevCart];
+
+                    if (existingItemIndex > -1) {
+                        const updatedItem = { ...newCart[existingItemIndex] };
+                        updatedItem.change += change;
+                        if (updatedItem.change === 0) {
+                            newCart.splice(existingItemIndex, 1);
+                        } else {
+                            newCart[existingItemIndex] = updatedItem;
+                        }
+                    } else if (change !== 0) {
+                        newCart.push({
+                            id: item.id,
+                            nome: item.nome,
+                            change,
+                            originalQty: item.quantidade
+                        });
+                    }
+                    return newCart;
+                });
+            };
+            
+            const clearCart = () => setCart([]);
+
+            return (
+                <div className="min-h-screen bg-gray-50">
+                    <div className="container mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
+                        <header className="mb-6 flex flex-col sm:flex-row justify-between items-center space-y-4 sm:space-y-0">
+                            <h1 className="text-3xl font-bold text-gray-900">Estoque do Restaurante</h1>
+                             <div className="flex items-center space-x-4">
+                                <span className="text-gray-600">Olá, <span className="font-semibold">{user.username}</span>!</span>
+                                <button onClick={onLogout} className="bg-white text-gray-700 px-4 py-2 rounded-lg shadow-sm border border-gray-300 hover:bg-gray-50 transition-colors flex items-center space-x-2">
+                                    <ion-icon name="log-out-outline" style={{fontSize: '20px'}}></ion-icon>
+                                    <span>Sair</span>
+                                </button>
+                            </div>
+                        </header>
+
+                        <div className="border-b border-gray-200 mb-6">
+                            <nav className="-mb-px flex space-x-2 sm:space-x-6 overflow-x-auto">
+                                <button
+                                    onClick={() => setActiveTab('dia')}
+                                    className={`py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap transition-colors duration-200 ${
+                                        activeTab === 'dia'
+                                        ? 'border-indigo-500 text-indigo-600'
+                                        : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                                    }`}
+                                >
+                                    Itens do Dia
+                                </button>
+                                <button
+                                    onClick={() => setActiveTab('todos')}
+                                    className={`py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap transition-colors duration-200 ${
+                                        activeTab === 'todos'
+                                        ? 'border-indigo-500 text-indigo-600'
+                                        : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                                    }`}
+                                >
+                                    Gerenciar Estoque (Todos)
+                                </button>
+                                <button
+                                    onClick={() => setActiveTab('historico')}
+                                    className={`py-3 px-1 border-b-2 font-medium text-sm whitespace-nowrap transition-colors duration-200 ${
+                                        activeTab === 'historico'
+                                        ? 'border-indigo-500 text-indigo-600'
+                                        : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                                    }`}
+                                >
+                                    Histórico
+                                </button>
+                            </nav>
+                        </div>
+
+                        <main>
+                            {activeTab === 'dia' && (
+                                <StockView 
+                                    mode="daily" 
+                                    user={user} 
+                                    cart={cart} 
+                                    onUpdateCart={handleUpdateCart} 
+                                    onClearCart={clearCart} 
+                                />
+                            )}
+                            {activeTab === 'todos' && (
+                                <StockView 
+                                    mode="all" 
+                                    user={user} 
+                                    cart={cart} 
+                                    onUpdateCart={handleUpdateCart} 
+                                    onClearCart={clearCart} 
+                                />
+                            )}
+                            {activeTab === 'historico' && <HistoryView />}
+                        </main>
+                    </div>
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [user, setUser] = useState(null);
+            const [isLoading, setIsLoading] = useState(true);
+
+            useEffect(() => {
+                const savedUserJson = localStorage.getItem(STORAGE_KEY);
+                if (savedUserJson) {
+                    try {
+                        const savedUser = JSON.parse(savedUserJson);
+                        const isValidUser = USERS.some(u => u.username === savedUser.username);
+                        if (isValidUser) {
+                            setUser(savedUser);
+                        }
+                    } catch (e) {
+                        localStorage.removeItem(STORAGE_KEY);
+                    }
+                }
+                setIsLoading(false);
+            }, []);
+
+            const handleLogin = (username, pass, remember) => {
+                const foundUser = USERS.find(u => u.username.toLowerCase() === username.toLowerCase() && u.password === pass);
+                if (foundUser) {
+                    setUser(foundUser);
+                    if (remember) {
+                        localStorage.setItem(STORAGE_KEY, JSON.stringify(foundUser));
+                    }
+                    return true;
+                }
+                return false;
+            };
+
+            const handleLogout = () => {
+                setUser(null);
+                localStorage.removeItem(STORAGE_KEY);
+            };
+
+            if (isLoading) {
+                return <div className="min-h-screen flex items-center justify-center bg-gray-100">Carregando...</div>;
+            }
+
+            if (!user) {
+                return <Login onLogin={handleLogin} />;
+            }
+
+            return <MainApp user={user} onLogout={handleLogout} />;
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
